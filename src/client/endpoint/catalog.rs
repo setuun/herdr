@@ -444,7 +444,6 @@ pub(crate) fn ssh_target_reachable(target: &str) -> bool {
         .any(|address| TcpStream::connect_timeout(&address, Duration::from_millis(1500)).is_ok())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
