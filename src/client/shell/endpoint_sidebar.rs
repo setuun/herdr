@@ -624,7 +624,9 @@ fn machine_heading_style(
     config
         .spaces
         .machine_heading_style(&endpoint.label)
-        .map_or(base, |patch| crate::ui::apply_sidebar_token_style(base, patch))
+        .map_or(base, |patch| {
+            crate::ui::apply_sidebar_token_style(base, patch)
+        })
 }
 
 fn render_endpoint_row(

@@ -512,6 +512,50 @@ pub(super) fn rollback_endpoint_activation(
     }
 }
 
+/// sirmedia: keys, text and clicks count as work; focus changes, reports and bare pointer motion
+/// also arrive when nobody touches the client.
+pub(super) fn is_deliberate_input(event: &crate::raw_input::RawInputEvent) -> bool {
+    use crate::raw_input::RawInputEvent;
+    match event {
+        RawInputEvent::Key(_) | RawInputEvent::Text(_) | RawInputEvent::Paste(_) => true,
+        RawInputEvent::Mouse(mouse) => {
+            !matches!(mouse.kind, crossterm::event::MouseEventKind::Moved)
+        }
+        _ => false,
+    }
+}
+
+/// sirmedia: move away from a selected machine that stays offline, or back to it.
+pub(super) fn next_fallback_activation(
+    state: &mut ClientState,
+    endpoints: &endpoint::EndpointRegistry,
+    catalog: &mut endpoint::EndpointCatalog,
+    fallback: &mut endpoint::SelectionFallback,
+    now: std::time::Instant,
+) -> Option<ClientLoopEvent> {
+    let shell = state.shell.as_mut()?;
+    let selected = catalog.selected_endpoint();
+    let next = fallback.next_move(now, &selected, &catalog.fallback_candidates(), |endpoint| {
+        endpoints.connection(endpoint).is_some() && shell.endpoint_is_online(endpoint)
+    })?;
+    if !catalog.select_endpoint(&next) {
+        return None;
+    }
+    let (from, to) = (
+        shell.endpoint_label(&selected).to_owned(),
+        shell.endpoint_label(&next).to_owned(),
+    );
+    tracing::info!(%from, %to, "moving to another machine without user input");
+    if endpoints.connection(&selected).is_none() {
+        shell.receive_endpoint_unavailable(format!("{from} is not reachable; showing {to}"));
+    }
+    Some(ClientLoopEvent::ActivateEndpoint {
+        endpoint_id: next,
+        target: None,
+        force: false,
+    })
+}
+
 pub(super) fn handle_endpoint_disconnect(
     state: &mut ClientState,
     endpoints: &mut endpoint::EndpointRegistry,

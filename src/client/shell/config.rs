@@ -437,7 +437,8 @@ impl ClientShellConfig {
         let tab_height = u16::from(show_tab_bar);
         // Blank rows between tab row and panes; the panes always keep one row.
         let gap = if show_tab_bar {
-            self.tab_bar_gap.min(rows.saturating_sub(tab_height).saturating_sub(1))
+            self.tab_bar_gap
+                .min(rows.saturating_sub(tab_height).saturating_sub(1))
         } else {
             0
         };

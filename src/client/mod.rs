@@ -237,7 +237,7 @@ fn run_client_with_mode(
             warn!(%error, "saved SSH endpoint catalog is unavailable");
             endpoint::EndpointCatalog::default()
         });
-        catalog.drop_unreachable_selection(endpoint::ssh_target_reachable);
+        catalog.leave_unreachable_selection(endpoint::ssh_target_reachable);
         catalog
     } else {
         endpoint::EndpointCatalog::default()
@@ -664,6 +664,8 @@ async fn run_client_loop(
     let mut next_surface_serial = 1_u64;
     let mut pending_activation: Option<endpoint::PendingEndpointActivation> = None;
     let mut scheduled_activation = None;
+    let mut selection_fallback =
+        endpoint::SelectionFallback::started_away_from(endpoint_catalog.left_at_start.take());
     let mut pending_catalog: Option<Result<Vec<endpoint::SavedSshEndpoint>, String>> = None;
     if state.shell.is_some() && !is_remote_client && state.attach_escape.is_none() {
         catalog_reload::watch_profiles(event_tx.clone(), should_quit.clone());
@@ -878,6 +880,9 @@ async fn run_client_loop(
                         }
                     }
                     let events = crate::raw_input::parse_framed_input(&data);
+                    if events.iter().any(is_deliberate_input) {
+                        selection_fallback.user_input();
+                    }
                     if crate::raw_input::events_require_host_mode_refresh(&events) {
                         refresh_host_mouse_capture(
                             state.mouse_capture_active,
@@ -1407,11 +1412,15 @@ async fn run_client_loop(
                 target,
                 force,
             } => {
+                let previously_selected = endpoint_catalog.selected_endpoint();
                 if !endpoint_catalog.select_endpoint(&endpoint_id) {
                     continue;
                 }
-                if let Err(error) = endpoint_catalog.store_selection() {
-                    warn!(%error, "failed to persist desired endpoint selection");
+                if selection_fallback.activation_is_user_choice(&previously_selected, &endpoint_id)
+                {
+                    if let Err(error) = endpoint_catalog.store_selection() {
+                        warn!(%error, "failed to persist desired endpoint selection");
+                    }
                 }
                 begin_endpoint_activation(
                     &mut state,
@@ -2187,12 +2196,7 @@ async fn run_client_loop(
                                 continue;
                             }
                         }
-                        let selected_endpoint = endpoint_catalog
-                            .selected_profile
-                            .as_ref()
-                            .map_or(endpoint::ClientEndpointId::Local, |profile_id| {
-                                endpoint::ClientEndpointId::Ssh(profile_id.clone())
-                            });
+                        let selected_endpoint = endpoint_catalog.selected_endpoint();
                         let activation_ready = state.shell.as_ref().is_some_and(|shell| {
                             shell.endpoint_has_snapshot(&selected_endpoint)
                                 && (!write_stream
@@ -2276,6 +2280,15 @@ async fn run_client_loop(
                             &host_sgr_pixels_active,
                         );
                     }
+                }
+                if federated && pending_activation.is_none() && scheduled_activation.is_none() {
+                    scheduled_activation = next_fallback_activation(
+                        &mut state,
+                        &write_stream,
+                        &mut endpoint_catalog,
+                        &mut selection_fallback,
+                        now,
+                    );
                 }
                 // A revoked transport changes the safe rollback destination. Handle those
                 // failures before applying a timeout to the remaining activation phase.

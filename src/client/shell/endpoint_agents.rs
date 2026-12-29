@@ -86,9 +86,18 @@ pub(super) fn render_expanded(
                     config
                         .spaces
                         .machine_heading_style(label)
-                        .map_or(base, |patch| crate::ui::apply_sidebar_token_style(base, patch))
+                        .map_or(base, |patch| {
+                            crate::ui::apply_sidebar_token_style(base, patch)
+                        })
                 };
-                put_text(buffer, rect.x, rect.y, rect.width, &format!(" ▾ {label}"), style);
+                put_text(
+                    buffer,
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    &format!(" ▾ {label}"),
+                    style,
+                );
             }
             AgentPanelItem::Agent(row) => {
                 // Indent under machine headings, like workspaces in the machine list.
@@ -120,8 +129,11 @@ pub(super) fn render_expanded(
                             .add_modifier(Modifier::DIM),
                     );
                 }
-                hits.endpoint_agents
-                    .push((rect, row.endpoint_id.clone(), row.agent.pane_id.clone()));
+                hits.endpoint_agents.push((
+                    rect,
+                    row.endpoint_id.clone(),
+                    row.agent.pane_id.clone(),
+                ));
             }
         },
     );
@@ -164,7 +176,10 @@ impl ClientShellState {
 
 enum AgentPanelItem {
     /// Machine heading (only with `ui.sidebar.agents.group_by_machine`).
-    Heading { label: String, stale: bool },
+    Heading {
+        label: String,
+        stale: bool,
+    },
     Agent(EndpointAgentRow),
 }
 

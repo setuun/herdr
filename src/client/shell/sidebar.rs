@@ -28,7 +28,9 @@ fn machine_tint(
         _ => (24, 24, 37),
     };
     let alpha: u16 = if selected { 45 } else { 30 };
-    let mix = |fore: u8, back: u8| ((u16::from(fore) * alpha + u16::from(back) * (100 - alpha)) / 100) as u8;
+    let mix = |fore: u8, back: u8| {
+        ((u16::from(fore) * alpha + u16::from(back) * (100 - alpha)) / 100) as u8
+    };
     Color::Rgb(mix(r, br), mix(g, bg), mix(b, bb))
 }
 
@@ -47,7 +49,10 @@ pub(in crate::client::shell) fn machine_highlight_colors(
         .machine_heading_style(machine)
         .and_then(|style| style.fg)?
         .ratatui();
-    Some((color, machine_tint(color, config.palette.sidebar_bg, selected)))
+    Some((
+        color,
+        machine_tint(color, config.palette.sidebar_bg, selected),
+    ))
 }
 
 /// `ui.sidebar.machine_highlight`: tints `area` with the machine color and puts an accent bar
@@ -881,8 +886,14 @@ mod machine_highlight_tests {
     #[test]
     fn machine_tint_mixes_toward_the_machine_color() {
         let base = Color::Rgb(0, 0, 0);
-        assert_eq!(super::machine_tint(Color::Rgb(100, 200, 0), base, false), Color::Rgb(30, 60, 0));
-        assert_eq!(super::machine_tint(Color::Rgb(100, 200, 0), base, true), Color::Rgb(45, 90, 0));
+        assert_eq!(
+            super::machine_tint(Color::Rgb(100, 200, 0), base, false),
+            Color::Rgb(30, 60, 0)
+        );
+        assert_eq!(
+            super::machine_tint(Color::Rgb(100, 200, 0), base, true),
+            Color::Rgb(45, 90, 0)
+        );
         // Unknown base (e.g. Reset): dark fallback instead of the terminal default.
         assert_eq!(
             super::machine_tint(Color::Rgb(124, 124, 137), Color::Reset, false),
