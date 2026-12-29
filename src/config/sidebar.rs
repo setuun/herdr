@@ -498,7 +498,9 @@ impl SpacesSidebarConfig {
     }
 }
 
-fn deserialize_machine_heading<'de, D>(deserializer: D) -> Result<Option<SpaceSidebarToken>, D::Error>
+fn deserialize_machine_heading<'de, D>(
+    deserializer: D,
+) -> Result<Option<SpaceSidebarToken>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -839,12 +841,18 @@ workspace_machine_color = true
             dev.fg.unwrap().ratatui(),
             ratatui::style::Color::Rgb(0x61, 0xaf, 0xef)
         );
-        assert_eq!(config.machine_heading_style("Local").unwrap().bold, Some(false));
+        assert_eq!(
+            config.machine_heading_style("Local").unwrap().bold,
+            Some(false)
+        );
         assert_eq!(
             config.machine_heading_style("ai"),
             Some(SidebarTokenStyle::default())
         );
-        assert_eq!(SpacesSidebarConfig::default().machine_heading_style("dev"), None);
+        assert_eq!(
+            SpacesSidebarConfig::default().machine_heading_style("dev"),
+            None
+        );
         assert!(config.workspace_machine_color);
         assert!(!SpacesSidebarConfig::default().workspace_machine_color);
         let agents: AgentsSidebarConfig =
@@ -864,6 +872,8 @@ workspace_machine_color = true
             "machine_heading = { token = 'workspace', fg = '#fff' }",
         )
         .unwrap_err();
-        assert!(err.to_string().contains("machine_heading must use the `machine` token"));
+        assert!(err
+            .to_string()
+            .contains("machine_heading must use the `machine` token"));
     }
 }

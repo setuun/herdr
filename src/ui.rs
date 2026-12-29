@@ -33,9 +33,9 @@ pub(crate) use self::scrollbar::{
     scrollbar_thumb_grab_offset,
 };
 pub(crate) use self::sidebar::{
-    agent_panel_entries_from, expanded_sidebar_sections, resolved_token_spans, sidebar_agent_rows,
-    sidebar_section_divider_rect, sidebar_space_rows,
-    apply_token_style as apply_sidebar_token_style, AgentPanelEntry, AgentTokenContext,
+    agent_panel_entries_from, apply_token_style as apply_sidebar_token_style,
+    expanded_sidebar_sections, resolved_token_spans, sidebar_agent_rows,
+    sidebar_section_divider_rect, sidebar_space_rows, AgentPanelEntry, AgentTokenContext,
     ResolvedToken, ResolvedTokenKind, SpaceTokenContext,
 };
 use self::status::copy_feedback_rect;

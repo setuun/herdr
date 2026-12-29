@@ -79,6 +79,9 @@ pub(crate) struct EndpointCatalog {
     pub(crate) selected_profile: Option<ProfileId>,
     #[serde(default)]
     pub(crate) ssh: Vec<SavedSshEndpoint>,
+    /// sirmedia: the stored selection, when the client had to start somewhere else.
+    #[serde(skip)]
+    pub(crate) left_at_start: Option<super::ClientEndpointId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,6 +97,7 @@ impl Default for EndpointCatalog {
             version: CATALOG_VERSION,
             selected_profile: None,
             ssh: Vec::new(),
+            left_at_start: None,
         }
     }
 }
@@ -140,24 +144,53 @@ impl EndpointCatalog {
     }
 
     /// sirmedia: a client that starts on a saved machine that is offline shows nothing but a
-    /// frozen "unavailable" screen (term, 2026-12-29: the laptop was off and the phone app could
-    /// not get into herdr). Start on Local instead. The saved selection file is left alone, so
-    /// the next start returns to that machine once it is reachable again.
-    pub(crate) fn drop_unreachable_selection(&mut self, probe: impl Fn(&str) -> bool) {
-        let Some(selected) = self.selected_profile.as_ref() else {
+    /// frozen "unavailable" screen. Start on the first machine that answers instead, on Local
+    /// only if none does. The stored selection stays as it is.
+    pub(crate) fn leave_unreachable_selection(&mut self, probe: impl Fn(&str) -> bool + Sync) {
+        let Some(selected) = self.selected_profile.clone() else {
             return;
         };
-        let Some(profile) = self.ssh.iter().find(|profile| &profile.id == selected) else {
-            return;
-        };
-        if probe(&profile.target) {
+        let probe = &probe;
+        // All at once: an unreachable machine costs the full timeout, the phone waits for it.
+        let reachable: Vec<&SavedSshEndpoint> = std::thread::scope(|scope| {
+            let probes: Vec<_> = self
+                .ssh
+                .iter()
+                .filter(|profile| profile.enabled)
+                .map(|profile| (profile, scope.spawn(move || probe(&profile.target))))
+                .collect();
+            probes
+                .into_iter()
+                .filter_map(|(profile, answer)| answer.join().unwrap_or(true).then_some(profile))
+                .collect()
+        });
+        if reachable.iter().any(|profile| profile.id == selected) {
             return;
         }
+        let next = reachable.first().map(|profile| profile.id.clone());
         tracing::warn!(
-            target = %profile.target,
-            "saved endpoint selection is not reachable; starting on Local"
+            left = %selected.as_str(),
+            started_on = next.as_ref().map_or("local", |id| id.as_str()),
+            "saved endpoint selection is not reachable; starting elsewhere"
         );
-        self.selected_profile = None;
+        self.selected_profile = next;
+        self.left_at_start = Some(super::ClientEndpointId::Ssh(selected));
+    }
+
+    pub(crate) fn selected_endpoint(&self) -> super::ClientEndpointId {
+        self.selected_profile
+            .clone()
+            .map_or(super::ClientEndpointId::Local, super::ClientEndpointId::Ssh)
+    }
+
+    /// Where to go when the selected machine is gone: saved machines in their order, then Local.
+    pub(crate) fn fallback_candidates(&self) -> Vec<super::ClientEndpointId> {
+        self.ssh
+            .iter()
+            .filter(|profile| profile.enabled)
+            .map(|profile| super::ClientEndpointId::Ssh(profile.id.clone()))
+            .chain([super::ClientEndpointId::Local])
+            .collect()
     }
 
     pub(crate) fn store_profiles(&self) -> Result<(), String> {
@@ -541,27 +574,39 @@ mod tests {
     }
 
     #[test]
-    fn unreachable_selection_starts_on_local() {
+    fn unreachable_selection_starts_on_the_first_reachable_machine() {
         let mut catalog = EndpointCatalog::default();
+        let off = catalog.add_ssh("Off", "off", "default").unwrap();
+        let dev = catalog.add_ssh("Dev", "dev", "default").unwrap();
         let laptop = catalog.add_ssh("Laptop", "laptop", "default").unwrap();
+        assert!(catalog.set_enabled(&off, false));
         assert!(catalog.select_ssh(&laptop));
 
-        catalog.drop_unreachable_selection(|target| {
-            assert_eq!(target, "laptop");
-            true
-        });
+        catalog.leave_unreachable_selection(|_| true);
+        assert_eq!(catalog.left_at_start, None);
         assert_eq!(catalog.selected_profile, Some(laptop.clone()));
 
-        catalog.drop_unreachable_selection(|_| false);
+        catalog.leave_unreachable_selection(|target| target != "laptop");
+        let left = super::super::ClientEndpointId::Ssh(laptop.clone());
+        assert_eq!(catalog.left_at_start, Some(left));
+        assert_eq!(
+            catalog.selected_profile,
+            Some(dev),
+            "disabled machines do not count"
+        );
+
+        assert!(catalog.select_ssh(&laptop));
+        catalog.leave_unreachable_selection(|_| false);
         assert_eq!(catalog.selected_profile, None);
-        assert_eq!(catalog.ssh.len(), 1, "the machine itself stays saved");
+        assert_eq!(catalog.ssh.len(), 3, "the machines themselves stay saved");
     }
 
     #[test]
     fn local_selection_is_not_probed() {
         let mut catalog = EndpointCatalog::default();
         catalog.add_ssh("Laptop", "laptop", "default").unwrap();
-        catalog.drop_unreachable_selection(|_| panic!("Local needs no probe"));
+        catalog.leave_unreachable_selection(|_| panic!("Local needs no probe"));
+        assert_eq!(catalog.left_at_start, None);
         assert_eq!(catalog.selected_profile, None);
     }
 

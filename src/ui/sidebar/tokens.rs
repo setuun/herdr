@@ -569,7 +569,10 @@ rows = [[{ token = "$load", rules = [{ lt = 50, hide = true }] }], ["workspace"]
     #[test]
     fn space_machine_token_resolves_only_with_a_machine() {
         let config = SpacesSidebarConfig {
-            rows: vec![vec![SpaceSidebarToken::Workspace, SpaceSidebarToken::Machine]],
+            rows: vec![vec![
+                SpaceSidebarToken::Workspace,
+                SpaceSidebarToken::Machine,
+            ]],
             ..Default::default()
         };
         let tokens = std::collections::HashMap::new();
