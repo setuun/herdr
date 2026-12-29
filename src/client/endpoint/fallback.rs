@@ -14,6 +14,10 @@ use super::ClientEndpointId;
 /// reconnects without a visible change of machine.
 const OUTAGE_GRACE: Duration = Duration::from_secs(5);
 
+/// A machine that has not been connected yet answered the probe at startup, but SSH can take
+/// a while (7 s seen on a busy laptop). Moving away and back at once would only flicker.
+const FIRST_CONNECT_GRACE: Duration = Duration::from_secs(15);
+
 #[derive(Debug, Default)]
 pub(crate) struct SelectionFallback {
     /// The machine the user chose, while the client shows another one on its own account.
@@ -21,6 +25,8 @@ pub(crate) struct SelectionFallback {
     /// The user typed or clicked since the automatic move.
     touched: bool,
     outage_since: Option<Instant>,
+    /// The selected machine has been online since it was selected.
+    connected: bool,
 }
 
 impl SelectionFallback {
@@ -64,6 +70,7 @@ impl SelectionFallback {
             .filter(|preferred| preferred != selected && online(preferred));
         if online(selected) {
             self.outage_since = None;
+            self.connected = true;
             if self.touched || returning.is_none() {
                 return None;
             }
@@ -72,7 +79,12 @@ impl SelectionFallback {
         }
 
         let since = *self.outage_since.get_or_insert(now);
-        if now.saturating_duration_since(since) < OUTAGE_GRACE {
+        let grace = if self.connected {
+            OUTAGE_GRACE
+        } else {
+            FIRST_CONNECT_GRACE
+        };
+        if now.saturating_duration_since(since) < grace {
             return None;
         }
         if returning.is_some() {
@@ -109,7 +121,10 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             Self {
-                fallback: SelectionFallback::default(),
+                fallback: SelectionFallback {
+                    connected: true,
+                    ..SelectionFallback::default()
+                },
                 dev: machine('a'),
                 laptop: machine('b'),
                 start: Instant::now(),
@@ -154,6 +169,16 @@ mod tests {
         );
         assert!(f.fallback.activation_is_user_choice(&laptop, &laptop));
         assert_eq!(f.step(62, &laptop, &[&dev, &laptop, &LOCAL]), None);
+    }
+
+    #[test]
+    fn slow_first_connection_gets_more_time() {
+        let mut f = Fixture::new();
+        f.fallback = SelectionFallback::default();
+        let (dev, laptop) = (f.dev.clone(), f.laptop.clone());
+        assert_eq!(f.step(0, &laptop, &[&dev]), None);
+        assert_eq!(f.step(14, &laptop, &[&dev]), None);
+        assert_eq!(f.step(15, &laptop, &[&dev]), Some(dev));
     }
 
     #[test]
