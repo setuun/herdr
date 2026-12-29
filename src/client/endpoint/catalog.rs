@@ -139,6 +139,27 @@ impl EndpointCatalog {
         Ok(catalog)
     }
 
+    /// sirmedia: a client that starts on a saved machine that is offline shows nothing but a
+    /// frozen "unavailable" screen (term, 2026-12-29: the laptop was off and the phone app could
+    /// not get into herdr). Start on Local instead. The saved selection file is left alone, so
+    /// the next start returns to that machine once it is reachable again.
+    pub(crate) fn drop_unreachable_selection(&mut self, probe: impl Fn(&str) -> bool) {
+        let Some(selected) = self.selected_profile.as_ref() else {
+            return;
+        };
+        let Some(profile) = self.ssh.iter().find(|profile| &profile.id == selected) else {
+            return;
+        };
+        if probe(&profile.target) {
+            return;
+        }
+        tracing::warn!(
+            target = %profile.target,
+            "saved endpoint selection is not reachable; starting on Local"
+        );
+        self.selected_profile = None;
+    }
+
     pub(crate) fn store_profiles(&self) -> Result<(), String> {
         self.store_to_path(&catalog_path())
     }
@@ -382,6 +403,48 @@ fn selection_path() -> PathBuf {
         .join("endpoint-selection.json")
 }
 
+/// sirmedia: true when the SSH target accepts TCP on its port. Host and port come from
+/// `ssh -G`, so ssh_config (Match exec, HostName) decides like for the real connection.
+/// If ssh -G itself fails, report reachable and let the normal connection path decide.
+pub(crate) fn ssh_target_reachable(target: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let output = match Command::new("ssh")
+        .arg("-G")
+        .arg(target)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return true,
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut host = None;
+    let mut port: u16 = 22;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("hostname ") {
+            host = Some(value.trim().to_owned());
+        } else if let Some(value) = line.strip_prefix("port ") {
+            if let Ok(value) = value.trim().parse() {
+                port = value;
+            }
+        }
+    }
+    let Some(host) = host else {
+        return true;
+    };
+    let Ok(addresses) = (host.as_str(), port).to_socket_addrs() else {
+        return false;
+    };
+    addresses
+        .into_iter()
+        .any(|address| TcpStream::connect_timeout(&address, Duration::from_millis(1500)).is_ok())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +539,40 @@ mod tests {
         assert!(catalog.select_ssh(&first));
         assert!(catalog.remove_ssh(&first));
         assert_eq!(catalog.selected_profile, None);
+    }
+
+    #[test]
+    fn unreachable_selection_starts_on_local() {
+        let mut catalog = EndpointCatalog::default();
+        let laptop = catalog.add_ssh("Laptop", "laptop", "default").unwrap();
+        assert!(catalog.select_ssh(&laptop));
+
+        catalog.drop_unreachable_selection(|target| {
+            assert_eq!(target, "laptop");
+            true
+        });
+        assert_eq!(catalog.selected_profile, Some(laptop.clone()));
+
+        catalog.drop_unreachable_selection(|_| false);
+        assert_eq!(catalog.selected_profile, None);
+        assert_eq!(catalog.ssh.len(), 1, "the machine itself stays saved");
+    }
+
+    #[test]
+    fn local_selection_is_not_probed() {
+        let mut catalog = EndpointCatalog::default();
+        catalog.add_ssh("Laptop", "laptop", "default").unwrap();
+        catalog.drop_unreachable_selection(|_| panic!("Local needs no probe"));
+        assert_eq!(catalog.selected_profile, None);
+    }
+
+    #[test]
+    fn closed_port_is_unreachable() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let target = format!("ssh://127.0.0.1:{port}");
+        assert!(!ssh_target_reachable(&target));
     }
 
     #[test]
