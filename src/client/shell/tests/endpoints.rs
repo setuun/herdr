@@ -2698,6 +2698,74 @@ fn navigator_foreign_pane_selection_activates_its_endpoint() {
     assert!(state.overlay.is_none());
 }
 
+fn mobile_frame_text(state: &mut ClientShellState, cols: u16, rows: u16) -> String {
+    state
+        .compose(cols, rows)
+        .expect("mobile frame")
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect()
+}
+
+fn set_remote_agent(
+    state: &mut ClientShellState,
+    endpoint_id: &ClientEndpointId,
+    status: crate::api::schema::AgentStatus,
+) {
+    let remote = state
+        .endpoints
+        .iter_mut()
+        .find(|endpoint| &endpoint.endpoint_id == endpoint_id)
+        .and_then(|endpoint| endpoint.snapshot.as_mut())
+        .expect("remote snapshot");
+    remote.agents = vec![agent("remote agent", status, 2)];
+    remote.workspaces[0].agent_status = status;
+}
+
+#[test]
+fn mobile_header_counts_agents_of_every_connected_machine() {
+    use crate::api::schema::AgentStatus;
+
+    let (mut state, endpoint_id) = state_with_remote();
+    set_remote_agent(&mut state, &endpoint_id, AgentStatus::Blocked);
+    let text = mobile_frame_text(&mut state, 44, 30);
+    assert!(text.contains("1 blocked"), "frame: {text}");
+
+    state.set_endpoint_status(&endpoint_id, ClientEndpointStatus::Reconnecting);
+    let text = mobile_frame_text(&mut state, 44, 30);
+    assert!(!text.contains("blocked"), "stale machine counted: {text}");
+}
+
+#[test]
+fn mobile_switcher_lists_waiting_agents_and_spaces_first() {
+    use crate::api::schema::AgentStatus;
+
+    let (mut state, endpoint_id) = state_with_remote();
+    set_remote_agent(&mut state, &endpoint_id, AgentStatus::Blocked);
+    state.mode = ClientShellMode::Navigate;
+    let text = mobile_frame_text(&mut state, 44, 60);
+    let active = text.find(" active ").expect("active section");
+    assert!(active < text.find(" machines ").expect("machines section"));
+    let first_space = state
+        .hits
+        .mobile_targets
+        .iter()
+        .find_map(|(_, target)| match target {
+            ClientMobileTarget::Workspace { endpoint_id, .. } => Some(endpoint_id.clone()),
+            _ => None,
+        });
+    assert_eq!(first_space, Some(endpoint_id.clone()));
+    assert!(matches!(
+        state.hits.mobile_targets.first(),
+        Some((_, ClientMobileTarget::Agent { endpoint_id: first, .. })) if first == &endpoint_id
+    ));
+
+    set_remote_agent(&mut state, &endpoint_id, AgentStatus::Idle);
+    let text = mobile_frame_text(&mut state, 44, 60);
+    assert!(!text.contains(" active "), "frame: {text}");
+}
+
 #[test]
 fn mobile_foreign_agent_and_workspace_targets_activate_their_endpoint() {
     use crate::api::schema::AgentStatus;

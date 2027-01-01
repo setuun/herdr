@@ -51,12 +51,15 @@ pub(super) fn render_mobile_header(
     buffer: &mut Buffer,
     area: Rect,
     snapshot: &ClientShellSnapshot,
+    endpoints: &[ClientShellEndpoint],
+    active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
     hits: &mut ShellHitMap,
 ) {
     if area.is_empty() {
         return;
     }
+    let statuses = header_agent_statuses(snapshot, endpoints, active_endpoint_id);
     let palette = &config.palette;
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
     let button_width = MOBILE_BUTTON_WIDTH.min(area.width);
@@ -69,14 +72,29 @@ pub(super) fn render_mobile_header(
     hits.mobile_switch = button;
     let status_width = button.x.saturating_sub(area.x).saturating_sub(1);
     let status = Rect::new(area.x, area.y, status_width, area.height);
-    render_header_status(buffer, status, snapshot, config);
-    render_header_button(buffer, button, snapshot, config);
+    render_header_status(buffer, status, snapshot, &statuses, config);
+    render_header_button(buffer, button, &statuses, config);
+}
+
+/// sirmedia: agents of every connected machine, not only the one on screen.
+fn header_agent_statuses(
+    snapshot: &ClientShellSnapshot,
+    endpoints: &[ClientShellEndpoint],
+    active_endpoint_id: &ClientEndpointId,
+) -> Vec<crate::api::schema::AgentStatus> {
+    super::aggregate_navigation::cached_endpoint_snapshots(endpoints)
+        .filter(|endpoint| endpoint.endpoint_id != active_endpoint_id && !endpoint.stale())
+        .map(|endpoint| endpoint.snapshot)
+        .chain(std::iter::once(snapshot))
+        .flat_map(|snapshot| snapshot.agents.iter().map(|agent| agent.agent_status))
+        .collect()
 }
 
 fn render_header_status(
     buffer: &mut Buffer,
     area: Rect,
     snapshot: &ClientShellSnapshot,
+    statuses: &[crate::api::schema::AgentStatus],
     config: &ClientShellConfig,
 ) {
     if area.is_empty() {
@@ -138,7 +156,7 @@ fn render_header_status(
         render_agent_summary(
             buffer,
             Rect::new(area.x, area.y + 1, area.width, 1),
-            snapshot,
+            statuses,
             config,
         );
     }
@@ -147,7 +165,7 @@ fn render_header_status(
 fn render_header_button(
     buffer: &mut Buffer,
     area: Rect,
-    snapshot: &ClientShellSnapshot,
+    statuses: &[crate::api::schema::AgentStatus],
     config: &ClientShellConfig,
 ) {
     if area.is_empty() {
@@ -183,11 +201,7 @@ fn render_header_button(
             .bg(palette.surface0)
             .add_modifier(Modifier::BOLD),
     );
-    if snapshot
-        .agents
-        .iter()
-        .any(|agent| agent.agent_status == crate::api::schema::AgentStatus::Blocked)
-    {
+    if statuses.contains(&crate::api::schema::AgentStatus::Blocked) {
         put_text(
             buffer,
             area.right().saturating_sub(1),
@@ -236,7 +250,7 @@ fn compact_tab_status(snapshot: &ClientShellSnapshot, workspace: &ClientShellWor
 fn render_agent_summary(
     buffer: &mut Buffer,
     area: Rect,
-    snapshot: &ClientShellSnapshot,
+    statuses: &[crate::api::schema::AgentStatus],
     config: &ClientShellConfig,
 ) {
     use crate::api::schema::AgentStatus;
@@ -250,11 +264,7 @@ fn render_agent_summary(
         (
             status,
             label,
-            snapshot
-                .agents
-                .iter()
-                .filter(|agent| agent.agent_status == status)
-                .count(),
+            statuses.iter().filter(|other| **other == status).count(),
         )
     });
     let total = counts.iter().map(|(_, _, count)| count).sum::<usize>();
@@ -572,6 +582,136 @@ fn render_close_button(buffer: &mut Buffer, area: Rect, palette: &Palette) {
     }
 }
 
+fn agent_item(
+    row: &super::aggregate_navigation::AggregateAgentRow<'_>,
+    active_endpoint_id: &ClientEndpointId,
+    config: &ClientShellConfig,
+    content_width: u16,
+) -> MobileItem {
+    let palette = &config.palette;
+    let endpoint = row.endpoint;
+    let agent = row.agent;
+    let workspace = endpoint
+        .snapshot
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.workspace_id == agent.workspace_id);
+    let tab = endpoint
+        .snapshot
+        .tabs
+        .iter()
+        .find(|tab| tab.tab_id == agent.tab_id);
+    let agent_label = agent
+        .display_agent
+        .as_deref()
+        .or(agent.name.as_deref())
+        .or(agent.agent.as_deref())
+        .unwrap_or("agent");
+    let primary = workspace
+        .map(|workspace| workspace.label.as_str())
+        .unwrap_or(agent_label);
+    let mut detail = Vec::new();
+    let workspace_tab_count = endpoint
+        .snapshot
+        .tabs
+        .iter()
+        .filter(|candidate| candidate.workspace_id == agent.workspace_id)
+        .count();
+    if let Some(tab) = tab.filter(|tab| tab.custom_label || workspace_tab_count > 1) {
+        detail.push(tab.label.clone());
+    }
+    let status_key = status_text(agent.agent_status);
+    detail.push(
+        agent
+            .state_labels
+            .iter()
+            .find(|(key, _)| key == status_key)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| {
+                if agent.agent_status == crate::api::schema::AgentStatus::Unknown {
+                    "idle".to_owned()
+                } else {
+                    status_key.to_owned()
+                }
+            }),
+    );
+    detail.push(agent_label.to_owned());
+    if endpoint.stale() {
+        detail.push(mobile_endpoint_state(endpoint.status).to_owned());
+    }
+    let background = if endpoint.endpoint_id == active_endpoint_id && agent.focused {
+        palette.surface_dim
+    } else {
+        palette.panel_bg
+    };
+    let foreground = if endpoint.stale() {
+        palette.overlay0
+    } else {
+        palette.text
+    };
+    let dim = if endpoint.stale() {
+        Modifier::DIM
+    } else {
+        Modifier::empty()
+    };
+    MobileItem {
+        lines: vec![
+            Line::from(vec![
+                Span::styled("  ", Style::default().bg(background)),
+                Span::styled(
+                    status_icon(agent.agent_status, config.status_indicators),
+                    Style::default()
+                        .fg(if endpoint.stale() {
+                            palette.overlay0
+                        } else {
+                            status_color(agent.agent_status, palette)
+                        })
+                        .bg(background)
+                        .add_modifier(dim),
+                ),
+                Span::styled(" ", Style::default().bg(background)),
+                Span::styled(
+                    crate::ui::truncate_end(
+                        &format!("{} · {primary}", endpoint.label),
+                        usize::from(content_width.saturating_sub(5)),
+                    ),
+                    Style::default()
+                        .fg(foreground)
+                        .bg(background)
+                        .add_modifier(Modifier::BOLD | dim),
+                ),
+            ]),
+            Line::from(Span::styled(
+                crate::ui::truncate_end(
+                    &format!("  {}", detail.join(" · ")),
+                    usize::from(content_width),
+                ),
+                Style::default()
+                    .fg(palette.overlay0)
+                    .bg(background)
+                    .add_modifier(dim),
+            )),
+        ],
+        background,
+        target: Some(ClientMobileTarget::Agent {
+            endpoint_id: endpoint.endpoint_id.clone(),
+            pane_id: agent.pane_id.clone(),
+        }),
+    }
+}
+
+/// sirmedia: rank for the top of the switcher; 0 stays in its usual place.
+fn attention_rank(status: crate::api::schema::AgentStatus, stale: bool) -> u8 {
+    use crate::api::schema::AgentStatus;
+    match status {
+        _ if stale => 0,
+        AgentStatus::Blocked => 3,
+        AgentStatus::Done => 2,
+        AgentStatus::Working => 1,
+        AgentStatus::Idle | AgentStatus::Unknown => 0,
+    }
+}
+
 fn mobile_items(
     snapshot: &ClientShellSnapshot,
     endpoints: &[ClientShellEndpoint],
@@ -582,6 +722,20 @@ fn mobile_items(
 ) -> Vec<MobileItem> {
     let palette = &config.palette;
     let mut items = Vec::new();
+    let (mut active, agents): (Vec<_>, Vec<_>) = super::aggregate_navigation::aggregate_agent_rows(
+        endpoints,
+        active_endpoint_id,
+        config.agent_panel_sort,
+    )
+    .into_iter()
+    .partition(|row| attention_rank(row.agent.agent_status, row.endpoint.stale()) > 0);
+    active.sort_by_key(|row| std::cmp::Reverse(attention_rank(row.agent.agent_status, false)));
+    if !active.is_empty() {
+        items.push(MobileItem::section("active", palette));
+        for row in &active {
+            items.push(agent_item(row, active_endpoint_id, config, content_width));
+        }
+    }
     if endpoints.len() > 1 {
         items.push(MobileItem::section("machines", palette));
         for endpoint in endpoints {
@@ -610,18 +764,13 @@ fn mobile_items(
             });
         }
     }
-    let agents = super::aggregate_navigation::aggregate_agent_rows(
-        endpoints,
-        active_endpoint_id,
-        config.agent_panel_sort,
-    );
     let agent_view_label = snapshot.agent_view_label.as_deref();
     if !agents.is_empty() || agent_view_label.is_some() {
         let title = agent_view_label
             .map(|label| format!("agents · {label}"))
             .unwrap_or_else(|| "agents".to_owned());
         items.push(MobileItem::section(title, palette));
-        if agents.is_empty() {
+        if agents.is_empty() && active.is_empty() {
             items.push(MobileItem {
                 lines: vec![Line::from(Span::styled(
                     "  no matching agents",
@@ -634,116 +783,8 @@ fn mobile_items(
                 target: None,
             });
         }
-        for row in agents {
-            let endpoint = row.endpoint;
-            let agent = row.agent;
-            let workspace = endpoint
-                .snapshot
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.workspace_id == agent.workspace_id);
-            let tab = endpoint
-                .snapshot
-                .tabs
-                .iter()
-                .find(|tab| tab.tab_id == agent.tab_id);
-            let agent_label = agent
-                .display_agent
-                .as_deref()
-                .or(agent.name.as_deref())
-                .or(agent.agent.as_deref())
-                .unwrap_or("agent");
-            let primary = workspace
-                .map(|workspace| workspace.label.as_str())
-                .unwrap_or(agent_label);
-            let mut detail = Vec::new();
-            let workspace_tab_count = endpoint
-                .snapshot
-                .tabs
-                .iter()
-                .filter(|candidate| candidate.workspace_id == agent.workspace_id)
-                .count();
-            if let Some(tab) = tab.filter(|tab| tab.custom_label || workspace_tab_count > 1) {
-                detail.push(tab.label.clone());
-            }
-            let status_key = status_text(agent.agent_status);
-            detail.push(
-                agent
-                    .state_labels
-                    .iter()
-                    .find(|(key, _)| key == status_key)
-                    .map(|(_, label)| label.clone())
-                    .unwrap_or_else(|| {
-                        if agent.agent_status == crate::api::schema::AgentStatus::Unknown {
-                            "idle".to_owned()
-                        } else {
-                            status_key.to_owned()
-                        }
-                    }),
-            );
-            detail.push(agent_label.to_owned());
-            if endpoint.stale() {
-                detail.push(mobile_endpoint_state(endpoint.status).to_owned());
-            }
-            let background = if endpoint.endpoint_id == active_endpoint_id && agent.focused {
-                palette.surface_dim
-            } else {
-                palette.panel_bg
-            };
-            let foreground = if endpoint.stale() {
-                palette.overlay0
-            } else {
-                palette.text
-            };
-            let dim = if endpoint.stale() {
-                Modifier::DIM
-            } else {
-                Modifier::empty()
-            };
-            items.push(MobileItem {
-                lines: vec![
-                    Line::from(vec![
-                        Span::styled("  ", Style::default().bg(background)),
-                        Span::styled(
-                            status_icon(agent.agent_status, config.status_indicators),
-                            Style::default()
-                                .fg(if endpoint.stale() {
-                                    palette.overlay0
-                                } else {
-                                    status_color(agent.agent_status, palette)
-                                })
-                                .bg(background)
-                                .add_modifier(dim),
-                        ),
-                        Span::styled(" ", Style::default().bg(background)),
-                        Span::styled(
-                            crate::ui::truncate_end(
-                                &format!("{} · {primary}", endpoint.label),
-                                usize::from(content_width.saturating_sub(5)),
-                            ),
-                            Style::default()
-                                .fg(foreground)
-                                .bg(background)
-                                .add_modifier(Modifier::BOLD | dim),
-                        ),
-                    ]),
-                    Line::from(Span::styled(
-                        crate::ui::truncate_end(
-                            &format!("  {}", detail.join(" · ")),
-                            usize::from(content_width),
-                        ),
-                        Style::default()
-                            .fg(palette.overlay0)
-                            .bg(background)
-                            .add_modifier(dim),
-                    )),
-                ],
-                background,
-                target: Some(ClientMobileTarget::Agent {
-                    endpoint_id: endpoint.endpoint_id.clone(),
-                    pane_id: agent.pane_id.clone(),
-                }),
-            });
+        for row in &agents {
+            items.push(agent_item(row, active_endpoint_id, config, content_width));
         }
     }
 
@@ -753,8 +794,27 @@ fn mobile_items(
         ClientMobileTarget::NewWorkspace,
         palette,
     ));
+    // sirmedia: spaces that need attention first; worktree children stay with their parent.
+    let mut groups = Vec::new();
     for endpoint in super::aggregate_navigation::cached_endpoint_snapshots(endpoints) {
+        let first = groups.len();
         for entry in super::render::workspace_entries(endpoint.snapshot, &HashSet::new()) {
+            let rank = endpoint
+                .snapshot
+                .workspaces
+                .get(entry.index)
+                .map_or(0, |workspace| attention_rank(workspace.agent_status, endpoint.stale()));
+            if !entry.indented || groups.len() == first {
+                groups.push((rank, endpoint, vec![entry]));
+            } else if let Some((group_rank, _, entries)) = groups.last_mut() {
+                *group_rank = rank.max(*group_rank);
+                entries.push(entry);
+            }
+        }
+    }
+    groups.sort_by_key(|(rank, _, _)| std::cmp::Reverse(*rank));
+    for (_, endpoint, entries) in groups {
+        for entry in entries {
             let Some(workspace) = endpoint.snapshot.workspaces.get(entry.index) else {
                 continue;
             };

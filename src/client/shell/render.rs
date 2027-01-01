@@ -263,6 +263,8 @@ pub(super) fn render_shell(
             buffer,
             layout.mobile_header,
             snapshot,
+            state.endpoints,
+            state.active_endpoint_id,
             config,
             &mut hits,
         );
