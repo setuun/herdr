@@ -253,7 +253,7 @@ fn mobile_header_and_switcher_render_released_sections_and_stable_targets() {
     for expected in [
         "switch",
         "close",
-        "agents",
+        "active",
         "spaces",
         "+ new workspace",
         "tabs",
