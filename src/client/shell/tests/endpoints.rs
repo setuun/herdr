@@ -2746,7 +2746,9 @@ fn mobile_switcher_lists_waiting_agents_and_spaces_first() {
     state.mode = ClientShellMode::Navigate;
     let text = mobile_frame_text(&mut state, 44, 60);
     let active = text.find(" active ").expect("active section");
-    assert!(active < text.find(" machines ").expect("machines section"));
+    let spaces = text.find(" spaces ").expect("spaces section");
+    assert!(active < spaces);
+    assert!(spaces < text.find(" machines ").expect("machines section"));
     let first_space = state
         .hits
         .mobile_targets
