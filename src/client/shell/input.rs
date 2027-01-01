@@ -359,6 +359,9 @@ impl ClientShellState {
                     }
                     host_palette_changed = true;
                 }
+                RawInputEvent::Companion(command) => {
+                    self.handle_companion_command(&command, &mut outcome);
+                }
                 RawInputEvent::HostCellSizeReport { .. } | RawInputEvent::Unsupported => {}
             }
             self.reconcile_input_source();

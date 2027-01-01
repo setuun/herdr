@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Write as _};
 
 use tracing::{debug, warn};
 
@@ -66,6 +66,12 @@ pub(super) fn handle_shell_notification_effects(
                 if let Err(err) = crate::terminal_notify::show_notification(&title, body.as_deref())
                 {
                     warn!(err = %err, "failed to emit terminal notification");
+                }
+            }
+            shell::ClientShellNotificationEffect::Companion(sequence) => {
+                let mut stdout = io::stdout();
+                if let Err(err) = stdout.write_all(&sequence).and_then(|()| stdout.flush()) {
+                    warn!(err = %err, "failed to notify the companion app");
                 }
             }
             shell::ClientShellNotificationEffect::System {

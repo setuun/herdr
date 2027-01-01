@@ -210,6 +210,13 @@ impl ClientShellState {
 
             match self.config.toast_delivery {
                 crate::config::ToastDelivery::Off => {}
+                crate::config::ToastDelivery::Terminal
+                    if self.config.companion && !suppress_external =>
+                {
+                    effects.push(ClientShellNotificationEffect::Companion(
+                        super::companion::notification(&pending.endpoint_id, &pending.event),
+                    ));
+                }
                 crate::config::ToastDelivery::Herdr if !target_active => {
                     self.queue_visible_notification(
                         ClientVisibleNotification {

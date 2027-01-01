@@ -188,7 +188,7 @@ fn notifications_and_clipboard_feedback_only_cover_their_drawn_corners() {
                 message: "copied".into(),
             });
             let layout = state.layout(cols, rows);
-            let area = if layout.mobile_header.is_empty() {
+            let area = if !layout.mobile {
                 layout.pane_surface
             } else {
                 Rect::new(0, 0, cols, rows)

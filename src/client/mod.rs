@@ -802,6 +802,16 @@ async fn run_client_loop(
                 &supervisor_tx,
             );
         }
+        if let Some(sequence) = state
+            .shell
+            .as_mut()
+            .and_then(|shell| shell.companion_update())
+        {
+            let mut stdout = io::stdout();
+            if let Err(err) = stdout.write_all(&sequence).and_then(|()| stdout.flush()) {
+                warn!(%err, "failed to update the companion app");
+            }
+        }
         let timer_delay = state
             .shell
             .as_ref()

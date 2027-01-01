@@ -18,6 +18,8 @@ pub(crate) struct ClientShellConfig {
     pub(super) sidebar_max_width: u16,
     pub(super) sidebar_start_collapsed: bool,
     pub(super) sidebar_collapsed_mode: SidebarCollapsedModeConfig,
+    /// A companion app around the terminal draws header and switcher (`HERDR_COMPANION=1`).
+    pub(super) companion: bool,
     pub(super) mobile_width_threshold: u16,
     pub(super) tab_bar_position: TabBarPositionConfig,
     pub(super) tab_bar_gap: u16,
@@ -62,6 +64,8 @@ pub(crate) struct ClientShellConfig {
 pub(super) struct ClientShellLayout {
     pub sidebar: Rect,
     pub tab_bar: Rect,
+    /// Mobile layout; `mobile_header` is empty when a companion app draws the header.
+    pub mobile: bool,
     pub mobile_header: Rect,
     pub pane_surface: Rect,
 }
@@ -725,6 +729,7 @@ pub(crate) enum ClientShellNotificationEffect {
         title: String,
         body: Option<String>,
     },
+    Companion(Vec<u8>),
     System {
         title: String,
         body: Option<String>,
@@ -965,6 +970,7 @@ pub(crate) struct ClientShellState {
     pub(super) endpoint_error: Option<String>,
     pub(super) endpoint_error_deadline: Option<std::time::Instant>,
     pub(super) dismissed_product_announcement: Option<(String, String)>,
+    pub(super) companion_state: Option<String>,
 }
 
 pub(super) fn product_announcement_state(
@@ -1133,6 +1139,7 @@ impl ClientShellState {
             endpoint_error: None,
             endpoint_error_deadline: None,
             dismissed_product_announcement: None,
+            companion_state: None,
         }
     }
 
@@ -1157,7 +1164,7 @@ impl ClientShellState {
 
     pub(super) fn mobile_layout_active(&self) -> bool {
         self.last_composed_size
-            .is_some_and(|(cols, rows)| !self.layout(cols, rows).mobile_header.is_empty())
+            .is_some_and(|(cols, rows)| self.layout(cols, rows).mobile)
     }
 
     pub(super) fn collapsed_groups_for_endpoint(

@@ -701,7 +701,7 @@ fn agent_item(
 }
 
 /// sirmedia: rank for the top of the switcher; 0 stays in its usual place.
-fn attention_rank(status: crate::api::schema::AgentStatus, stale: bool) -> u8 {
+pub(super) fn attention_rank(status: crate::api::schema::AgentStatus, stale: bool) -> u8 {
     use crate::api::schema::AgentStatus;
     match status {
         _ if stale => 0,
@@ -1010,7 +1010,7 @@ impl ClientShellState {
     ) -> bool {
         let mobile = self
             .last_composed_size
-            .is_some_and(|(cols, rows)| !self.layout(cols, rows).mobile_header.is_empty());
+            .is_some_and(|(cols, rows)| self.layout(cols, rows).mobile);
         if !mobile || self.overlay.is_some() {
             return false;
         }

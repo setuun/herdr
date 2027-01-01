@@ -97,6 +97,8 @@ pub enum RawInputEvent {
         width_px: u32,
         height_px: u32,
     },
+    /// Command of a companion app around the terminal (`OSC 7717`).
+    Companion(String),
     Unsupported,
 }
 
@@ -1031,6 +1033,13 @@ fn extract_one_event(buffer: &[u8]) -> Option<(RawInputEvent, usize)> {
 
         if let Some((kind, color)) = parse_default_color_response(seq) {
             return Some((RawInputEvent::HostDefaultColor { kind, color }, seq_len));
+        }
+        if let Some(command) = seq.strip_prefix("\x1b]7717;") {
+            let command = command
+                .strip_suffix("\x1b\\")
+                .or_else(|| command.strip_suffix('\x07'))
+                .unwrap_or(command);
+            return Some((RawInputEvent::Companion(command.to_owned()), seq_len));
         }
         if let Some((index, color)) = parse_palette_color_response(seq) {
             return Some((

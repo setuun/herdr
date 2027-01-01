@@ -141,6 +141,7 @@ impl ClientShellConfig {
             sidebar_max_width: config.ui.sidebar_max_width,
             sidebar_start_collapsed: config.ui.sidebar_start_collapsed,
             sidebar_collapsed_mode: config.ui.sidebar_collapsed_mode,
+            companion: super::companion::requested(),
             mobile_width_threshold: config.ui.mobile_width_threshold,
             tab_bar_position: config.ui.tab_bar_position,
             tab_bar_gap: config.ui.tab_bar_gap,
@@ -424,10 +425,12 @@ impl ClientShellConfig {
         sidebar_width: u16,
     ) -> ClientShellLayout {
         if cols <= self.mobile_width_threshold {
-            let header_height = rows.min(2);
+            // A companion app shows the header itself; the panes get its rows.
+            let header_height = if self.companion { 0 } else { rows.min(2) };
             return ClientShellLayout {
                 sidebar: Rect::default(),
                 tab_bar: Rect::default(),
+                mobile: true,
                 mobile_header: Rect::new(0, 0, cols, header_height),
                 pane_surface: Rect::new(0, header_height, cols, rows.saturating_sub(header_height)),
             };
@@ -489,6 +492,7 @@ impl ClientShellConfig {
         ClientShellLayout {
             sidebar: Rect::new(0, 0, sidebar_width, rows),
             tab_bar,
+            mobile: false,
             mobile_header: Rect::default(),
             pane_surface,
         }
